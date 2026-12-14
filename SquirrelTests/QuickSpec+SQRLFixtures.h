@@ -73,6 +73,11 @@ extern const NSTimeInterval SQRLLongTimeout;
 // be automatically terminated at the end of the example.
 - (NSRunningApplication *)launchTestApplicationWithEnvironment:(NSDictionary *)environment;
 
+// Like -launchTestApplicationWithEnvironment:, but launches the bundle through
+// `applicationURL`, which must point at TestApplication.app by some path (for
+// example through a symlink or the /System/Volumes/Data firmlink).
+- (NSRunningApplication *)launchTestApplicationAtURL:(NSURL *)applicationURL environment:(NSDictionary *)environment;
+
 // Reads the short version string from the `testApplicationBundle` on disk, but
 // without actually loading the bundle into memory.
 //

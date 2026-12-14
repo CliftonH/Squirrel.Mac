@@ -214,12 +214,16 @@ QuickConfigurationEnd
 }
 
 - (NSRunningApplication *)launchTestApplicationWithEnvironment:(NSDictionary *)environment {
+	return [self launchTestApplicationAtURL:self.testApplicationURL environment:environment];
+}
+
+- (NSRunningApplication *)launchTestApplicationAtURL:(NSURL *)applicationURL environment:(NSDictionary *)environment {
 	NSDictionary *configuration = nil;
 	if (environment != nil) configuration = @{ NSWorkspaceLaunchConfigurationEnvironment: environment };
 
 	NSError *error = nil;
-	NSRunningApplication *app = [NSWorkspace.sharedWorkspace launchApplicationAtURL:self.testApplicationURL options:NSWorkspaceLaunchWithoutAddingToRecents | NSWorkspaceLaunchWithoutActivation | NSWorkspaceLaunchNewInstance | NSWorkspaceLaunchAndHide configuration:configuration error:&error];
-	XCTAssertNotNil(app, @"Could not launch app at %@: %@", self.testApplicationURL, error);
+	NSRunningApplication *app = [NSWorkspace.sharedWorkspace launchApplicationAtURL:applicationURL options:NSWorkspaceLaunchWithoutAddingToRecents | NSWorkspaceLaunchWithoutActivation | NSWorkspaceLaunchNewInstance | NSWorkspaceLaunchAndHide configuration:configuration error:&error];
+	XCTAssertNotNil(app, @"Could not launch app at %@: %@", applicationURL, error);
 
 	// launchApplicationAtURL: is async; on slow hosts the app may not have
 	// checked in with Launch Services yet, so callers that immediately query

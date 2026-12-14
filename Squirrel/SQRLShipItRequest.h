@@ -73,7 +73,8 @@ extern NSString * const SQRLShipItRequestPropertyErrorKey;
 //                           installing. Can be nil.
 // processIdentifier       - The process that requested the update, which the
 //                           installer waits for before installing even when
-//                           Launch Services cannot see it. Pass 0 for none.
+//                           the Launch Services lookup misses it. Pass 0 for
+//                           none.
 // launchAfterInstallation - Whether the updated application should be launched
 //                           after installation.
 // useUpdateBundleName     - Should the target use the update bundle's name?
@@ -100,10 +101,10 @@ extern NSString * const SQRLShipItRequestPropertyErrorKey;
 // The process identifier of the application that requested the update, or 0.
 //
 // If non-zero, the installer waits for this process to exit before continuing,
-// provided it is still running from `targetBundleURL`. This covers a
-// privileged ShipIt, running in the system launchd domain, where
-// `NSRunningApplication` does not list the user's applications and the
-// `bundleIdentifier` wait finds nothing.
+// provided it is still running from `targetBundleURL`. The `bundleIdentifier`
+// wait depends on Launch Services reporting the application at a bundle URL
+// equal to `targetBundleURL`; this wait only needs the kernel's executable
+// path, so it also holds when the two spell the same bundle differently.
 @property (nonatomic, assign, readonly) pid_t processIdentifier;
 
 // Whether to launch the application after an update is successfully installed.

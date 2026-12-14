@@ -15,6 +15,8 @@
 
 #import "QuickSpec+SQRLFixtures.h"
 
+#import <stdlib.h>
+
 QuickSpecBegin(SQRLTerminationListenerSpec)
 
 __block SQRLTerminationListener *listener;
@@ -76,14 +78,75 @@ it(@"should wait until multiple instances terminate", ^{
 	expect(@(completed)).toEventually(beTruthy());
 });
 
+describe(@"when the app was launched through a different spelling of its path", ^{
+	// Launch Services reports the bundle at the path it was launched through.
+	// The firmlink spelling of the test app resolves to the same bundle but
+	// compares unequal as a plain URL.
+	__block NSURL *firmlinkURL;
+
+	beforeEach(^{
+		char *resolvedPath = realpath(self.testApplicationURL.fileSystemRepresentation, NULL);
+		expect(@(resolvedPath != NULL)).to(beTruthy());
+
+		firmlinkURL = [NSURL fileURLWithPath:[@"/System/Volumes/Data" stringByAppendingPathComponent:@(resolvedPath)] isDirectory:YES];
+		free(resolvedPath);
+		expect(@([NSFileManager.defaultManager fileExistsAtPath:firmlinkURL.path])).to(beTruthy());
+	});
+
+	it(@"should still find the instance through Launch Services", ^{
+		SKIP_IF_RUNNING_ON_TRAVIS
+
+		NSRunningApplication *app = [self launchTestApplicationAtURL:firmlinkURL environment:nil];
+		expect(app.bundleURL.URLByStandardizingPath).notTo(equal(self.testApplicationURL.URLByStandardizingPath));
+
+		__block NSRunningApplication *observedApp = nil;
+		__block BOOL completed = NO;
+		[[listener waitForTermination] subscribeNext:^(id x) {
+			observedApp = x;
+		} completed:^{
+			completed = YES;
+		}];
+
+		expect(observedApp).toEventually(equal(app));
+		expect(@(completed)).to(beFalsy());
+
+		[app forceTerminate];
+		expect(@(app.terminated)).toEventually(beTruthy());
+		expect(@(completed)).toEventually(beTruthy());
+	});
+
+	it(@"should wait for the requesting pid once", ^{
+		SKIP_IF_RUNNING_ON_TRAVIS
+
+		NSRunningApplication *app = [self launchTestApplicationAtURL:firmlinkURL environment:nil];
+
+		SQRLTerminationListener *bothListener = [[SQRLTerminationListener alloc] initWithURL:self.testApplicationURL bundleIdentifier:self.testApplicationBundle.bundleIdentifier processIdentifier:app.processIdentifier];
+
+		__block NSUInteger nexts = 0;
+		__block BOOL completed = NO;
+		[[bothListener waitForTermination] subscribeNext:^(id x) {
+			nexts++;
+		} completed:^{
+			completed = YES;
+		}];
+
+		expect(@(nexts)).toEventually(equal(@1));
+		expect(@(completed)).to(beFalsy());
+
+		[app forceTerminate];
+		expect(@(app.terminated)).toEventually(beTruthy());
+		expect(@(completed)).toEventually(beTruthy());
+		expect(@(nexts)).to(equal(@1));
+	});
+});
+
 describe(@"with a process identifier", ^{
 	it(@"should wait for the process when Launch Services is not consulted", ^{
 		SKIP_IF_RUNNING_ON_TRAVIS
 
 		NSRunningApplication *app = [self launchTestApplicationWithEnvironment:nil];
 
-		// No bundle identifier: this is what a privileged ShipIt sees, where
-		// NSRunningApplication returns nothing for the user's session.
+		// No bundle identifier, so only the process identifier is available.
 		SQRLTerminationListener *pidListener = [[SQRLTerminationListener alloc] initWithURL:self.testApplicationURL bundleIdentifier:nil processIdentifier:app.processIdentifier];
 
 		__block id observed = nil;

@@ -94,11 +94,10 @@ static RACSignal *waitForTerminationIfNecessary(SQRLShipItRequest *request) {
 		defer:^{
 			if (request.bundleIdentifier == nil && request.processIdentifier <= 0) return [RACSignal empty];
 
-			// A privileged ShipIt runs in the system launchd domain, where
-			// Launch Services does not list the user's applications, so the
-			// bundle identifier lookup alone finds nothing and the install
-			// would proceed under the running application. The requesting
-			// process identifier is watched directly as well.
+			// The bundle identifier lookup only finds instances whose Launch
+			// Services bundle URL matches the target; the requesting process
+			// identifier is watched directly as well, so the install still
+			// waits when that lookup misses the application.
 			SQRLTerminationListener *listener = [[SQRLTerminationListener alloc] initWithURL:request.targetBundleURL bundleIdentifier:request.bundleIdentifier processIdentifier:request.processIdentifier];
 			return [[listener
 				waitForTermination]

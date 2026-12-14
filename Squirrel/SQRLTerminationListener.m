@@ -36,7 +36,19 @@
 // requesting application has already quit.
 - (BOOL)processIdentifier:(pid_t)processIdentifier isRunningFromBundleURL:(NSURL *)bundleURL;
 
+// The running applications with `bundleIdentifier` whose bundle resolves to
+// `bundleURL`.
+- (NSArray<NSRunningApplication *> *)runningApplicationsAtBundleURL;
+
 @end
+
+// Launch Services reports an application's bundle at the path it was launched
+// through, which may spell the same bundle differently from the request's
+// target (a symlink, or the /System/Volumes/Data firmlink). Comparing resolved
+// URLs makes the same bundle compare equal whichever way it was launched.
+static NSURL *SQRLResolvedBundleURL(NSURL *bundleURL) {
+	return bundleURL.URLByResolvingSymlinksInPath.URLByStandardizingPath;
+}
 
 @implementation SQRLTerminationListener
 
@@ -54,7 +66,7 @@
 	self = [super init];
 	if (self == nil) return nil;
 
-	_bundleURL = bundleURL.URLByStandardizingPath;
+	_bundleURL = SQRLResolvedBundleURL(bundleURL);
 	_bundleIdentifier = [bundleID copy];
 	_processIdentifier = processIdentifier;
 
@@ -64,15 +76,9 @@
 #pragma mark Termination Listening
 
 - (RACSignal *)waitForTermination {
-	RACSignal *launchServicesInstances = [[[RACSignal
+	RACSignal *launchServicesInstances = [[RACSignal
 		defer:^{
-			if (self.bundleIdentifier == nil) return [RACSignal empty];
-
-			NSArray *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:self.bundleIdentifier];
-			return [apps.rac_sequence signalWithScheduler:RACScheduler.immediateScheduler];
-		}]
-		filter:^(NSRunningApplication *application) {
-			return [application.bundleURL.URLByStandardizingPath isEqual:self.bundleURL];
+			return [[self runningApplicationsAtBundleURL].rac_sequence signalWithScheduler:RACScheduler.immediateScheduler];
 		}]
 		flattenMap:^(NSRunningApplication *application) {
 			return [[self
@@ -80,16 +86,15 @@
 				mapReplace:application];
 		}];
 
-	// When Launch Services already lists the requesting process, the two waits
-	// share one pid and complete together; this only adds anything when it
-	// cannot see it.
+	// When Launch Services already lists the requesting process at the target
+	// bundle, the two waits share one pid and complete together; this only adds
+	// anything when it cannot see it there.
 	RACSignal *requestingInstance = [RACSignal
 		defer:^{
 			pid_t pid = self.processIdentifier;
 			if (pid <= 0) return [RACSignal empty];
 
-			NSArray *apps = (self.bundleIdentifier != nil ? [NSRunningApplication runningApplicationsWithBundleIdentifier:self.bundleIdentifier] : @[]);
-			for (NSRunningApplication *application in apps) {
+			for (NSRunningApplication *application in [self runningApplicationsAtBundleURL]) {
 				if (application.processIdentifier == pid) return [RACSignal empty];
 			}
 
@@ -105,13 +110,22 @@
 		setNameWithFormat:@"%@ -waitForTermination", self];
 }
 
+- (NSArray<NSRunningApplication *> *)runningApplicationsAtBundleURL {
+	if (self.bundleIdentifier == nil) return @[];
+
+	NSArray *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:self.bundleIdentifier];
+	return [apps filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSRunningApplication *application, NSDictionary *bindings) {
+		return [SQRLResolvedBundleURL(application.bundleURL) isEqual:self.bundleURL];
+	}]];
+}
+
 - (BOOL)processIdentifier:(pid_t)processIdentifier isRunningFromBundleURL:(NSURL *)bundleURL {
 	char pathBuffer[PROC_PIDPATHINFO_MAXSIZE];
 	int length = proc_pidpath(processIdentifier, pathBuffer, sizeof(pathBuffer));
 	if (length <= 0) return NO;
 
 	NSString *executablePath = [[NSString stringWithUTF8String:pathBuffer] stringByResolvingSymlinksInPath];
-	NSString *bundlePath = [bundleURL.URLByResolvingSymlinksInPath.path stringByAppendingString:@"/"];
+	NSString *bundlePath = [SQRLResolvedBundleURL(bundleURL).path stringByAppendingString:@"/"];
 	return [executablePath hasPrefix:bundlePath];
 }
 

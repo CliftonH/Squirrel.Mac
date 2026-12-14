@@ -358,11 +358,14 @@ NSString * const SQRLInstallerOwnedBundleKey = @"SQRLInstallerOwnedBundle";
 			return [[[[self
 				renameIfNeeded:request updateBundleURL:updateBundleURL]
 				flattenMap:^(SQRLShipItRequest *request) {
-					// Final validation that the application is not running again;
+					// Final validation that the application is not running again.
+					// Launch Services reports the bundle at the path the app was
+					// launched through; resolve it so a symlink or firmlink
+					// spelling still compares equal to the canonical target.
 					NSArray *apps = nil;
 					if (request.bundleIdentifier != nil) {
 						apps = [[NSRunningApplication runningApplicationsWithBundleIdentifier:request.bundleIdentifier] filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSRunningApplication *app, NSDictionary *bindings) {
-							return [[[app bundleURL] URLByStandardizingPath] isEqual:request.targetBundleURL];
+							return [app.bundleURL.URLByResolvingSymlinksInPath.URLByStandardizingPath isEqual:request.targetBundleURL];
 						}]];
 					}
 					if ([apps count] != 0) {
