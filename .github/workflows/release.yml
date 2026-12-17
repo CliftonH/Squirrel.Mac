@@ -25,7 +25,10 @@ concurrency:
 jobs:
   build:
     name: Build Squirrel.framework (arm64 + x86_64)
-    runs-on: macos-26
+    # Intel runners: GitHub's hosted macOS arm64 pool is capacity-constrained
+    # and cancels queued jobs after ~15 minutes. GN cross-compiles arm64 from
+    # x86_64, so one Intel runner builds both.
+    runs-on: macos-15-intel
     env:
       DEPOT_TOOLS_REVISION: ed9c87f6f12f6b87210e7025d4a36a5a72a2ccd4
       DEPOT_TOOLS_UPDATE: '0'
@@ -36,7 +39,7 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.4.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
 
       - name: Install depot_tools
@@ -54,14 +57,14 @@ jobs:
       - name: Build arm64
         run: |
           buildtools/mac/gn gen out/arm64 --args='is_debug=false use_lld=false target_cpu="arm64"'
-          third_party/ninja/ninja -C out/arm64 squirrel_framework squirrel_tests
+          third_party/ninja/ninja -C out/arm64 squirrel_framework
 
       - name: Build x86_64
         run: |
           buildtools/mac/gn gen out/x64 --args='is_debug=false use_lld=false target_cpu="x64"'
-          third_party/ninja/ninja -C out/x64 squirrel_framework
+          third_party/ninja/ninja -C out/x64 squirrel_framework squirrel_tests
 
-      - name: Test the pid wait (arm64)
+      - name: Test the pid wait (x86_64, native to the runner)
         run: |
           PLATFORM_DEVELOPER_DIR="$(xcrun --show-sdk-platform-path)/Developer"
           export DYLD_FRAMEWORK_PATH="${PLATFORM_DEVELOPER_DIR}/Library/Frameworks"
@@ -69,8 +72,8 @@ jobs:
           export FORCE_APP_IDENTIFIER=com.github.Squirrel.SquirrelTests
           export SQUIRREL_TEST_LOCAL_SERVER=True
           export SQUIRREL_TEST_LOCAL_CDN=True
-          "$(xcrun --find xctest)" -XCTest SQRLTerminationListenerSpec out/arm64/SquirrelTests.xctest
-          "$(xcrun --find xctest)" -XCTest SQRLShipItRequestSpec out/arm64/SquirrelTests.xctest
+          "$(xcrun --find xctest)" -XCTest SQRLTerminationListenerSpec out/x64/SquirrelTests.xctest
+          "$(xcrun --find xctest)" -XCTest SQRLShipItRequestSpec out/x64/SquirrelTests.xctest
 
       - name: Package
         run: |
