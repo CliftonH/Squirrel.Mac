@@ -1,0 +1,101 @@
+name: Release Squirrel.framework
+
+# Builds the patched Squirrel.framework (with ShipIt inside) for arm64 and
+# x86_64 and publishes both zips plus checksums. slack-desktop swaps this
+# framework into the Electron binary at package time.
+#
+# Every push to the slack-* branches builds and uploads workflow artifacts;
+# a slack-v* tag additionally publishes a GitHub release.
+
+on:
+  push:
+    branches:
+      - 'slack-*'
+    tags:
+      - 'slack-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Squirrel.framework (arm64 + x86_64)
+    runs-on: macos-26
+    env:
+      DEPOT_TOOLS_REVISION: ed9c87f6f12f6b87210e7025d4a36a5a72a2ccd4
+      DEPOT_TOOLS_UPDATE: '0'
+      DEPOT_TOOLS_METRICS: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.4.app
+          xcodebuild -version
+
+      - name: Install depot_tools
+        run: |
+          git init -q "$RUNNER_TEMP/depot_tools"
+          git -C "$RUNNER_TEMP/depot_tools" fetch -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DEPOT_TOOLS_REVISION"
+          git -C "$RUNNER_TEMP/depot_tools" checkout -q FETCH_HEAD
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+
+      - name: gclient sync
+        run: |
+          cp standalone.gclient .gclient
+          gclient sync --no-history --shallow
+
+      - name: Build arm64
+        run: |
+          buildtools/mac/gn gen out/arm64 --args='is_debug=false use_lld=false target_cpu="arm64"'
+          third_party/ninja/ninja -C out/arm64 squirrel_framework squirrel_tests
+
+      - name: Build x86_64
+        run: |
+          buildtools/mac/gn gen out/x64 --args='is_debug=false use_lld=false target_cpu="x64"'
+          third_party/ninja/ninja -C out/x64 squirrel_framework
+
+      - name: Test the pid wait (arm64)
+        run: |
+          PLATFORM_DEVELOPER_DIR="$(xcrun --show-sdk-platform-path)/Developer"
+          export DYLD_FRAMEWORK_PATH="${PLATFORM_DEVELOPER_DIR}/Library/Frameworks"
+          export DYLD_LIBRARY_PATH="${PLATFORM_DEVELOPER_DIR}/usr/lib"
+          export FORCE_APP_IDENTIFIER=com.github.Squirrel.SquirrelTests
+          export SQUIRREL_TEST_LOCAL_SERVER=True
+          export SQUIRREL_TEST_LOCAL_CDN=True
+          "$(xcrun --find xctest)" -XCTest SQRLTerminationListenerSpec out/arm64/SquirrelTests.xctest
+          "$(xcrun --find xctest)" -XCTest SQRLShipItRequestSpec out/arm64/SquirrelTests.xctest
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          for arch in arm64 x64; do
+            case $arch in arm64) name=arm64 ;; x64) name=x86_64 ;; esac
+            rm -rf "out/$arch/Squirrel.framework/Headers" "out/$arch/Squirrel.framework/Versions/A/Headers"
+            lipo -info "out/$arch/Squirrel.framework/Versions/A/Squirrel" "out/$arch/Squirrel.framework/Versions/A/Resources/ShipIt"
+            ditto -c -k --keepParent --sequesterRsrc "out/$arch/Squirrel.framework" "dist/Squirrel.framework-$name.zip"
+          done
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS && cat SHA256SUMS)
+          echo "squirrel_commit=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Squirrel.framework
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/slack-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Squirrel.framework built from $squirrel_commit for arm64 and x86_64, deployment target macOS 11.0. Drop into Electron.app/Contents/Frameworks/ at package time."
